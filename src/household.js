@@ -283,6 +283,10 @@ export async function household(request, env) {
       if (error.code === 'invalid_calendar_recurrence') {
         return response({ error: 'Athugaðu tíðni, lokadag eða fjölda endurtekninga.' }, 400);
       }
+      if (error.code === 'google_refresh_token_rejected') {
+        return response({ error:'Google Calendar þarf að tengja aftur. Þú getur opnað drögin í Google Calendar.',
+          code:error.code, googleDraftLink:error.googleDraftLink }, 502);
+      }
       if (error.code === 'google_calendar_http_409') {
         return response({ error: 'Viðburður var þegar vistaður. Lokaðu glugganum og endurhladdu dagskránni.' }, 409);
       }

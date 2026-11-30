@@ -156,6 +156,9 @@ a.month-event:hover,.agenda-title a:hover{text-decoration:underline}
       </div>
     </div>
     <p class="help" id="eventWriteStatus" role="status" hidden></p>
+    <p class="help" id="googleCalendarReconnect" hidden>
+      Google Calendar þarf að tengja aftur. <a href="https://calendar.google.com/calendar/u/0/r/eventedit" target="_blank" rel="noopener noreferrer">Bæta við viðburði í Google Calendar ↗</a>
+    </p>
     <div class="calendar-legend" aria-label="Litir dagskrár"><span class="badge owner-almar">Almar</span><span class="badge owner-oddny">Oddný</span><span class="badge owner-family">Fjölskyldan</span><span class="badge owner-children">Börnin</span></div>
     <div class="month-days" aria-hidden="true"><span>Mán</span><span>Þri</span><span>Mið</span><span>Fim</span><span>Fös</span><span>Lau</span><span>Sun</span></div>
     <div id="monthGrid" class="month-grid" aria-label="Mánaðardagatal"></div>
@@ -287,6 +290,9 @@ a.month-event:hover,.agenda-title a:hover{text-decoration:underline}
       <label id="eventRepeatCount" hidden>Fjöldi skipta, með fyrsta viðburðinum <input name="repeatCount" type="number" min="1" step="1" disabled></label>
     </div>
     <p id="eventDialogStatus" class="help" role="status"></p>
+    <p class="help" id="eventDraftFallback" hidden>
+      <a id="eventDraftLink" target="_blank" rel="noopener noreferrer">Opna útfyllt drög í Google Calendar ↗</a>
+    </p>
     <div class="month-controls">
       <button class="outline" type="button" id="closeEventDialog">Hætta við</button>
       <button class="solid" type="submit" id="eventSubmit">Vista í Google Calendar</button>
@@ -566,6 +572,7 @@ let saving = false;
 const syncStatus = document.getElementById('syncStatus');
 const calendarStatus = document.getElementById('calendarStatus');
 let calendarCanWrite = false;
+let calendarNeedsReconnect = false;
 const syncUnlock = document.getElementById('syncUnlock');
 const syncDialog = document.getElementById('syncDialog');
 const syncForm = document.getElementById('syncForm');
@@ -608,7 +615,15 @@ const eventForm = document.getElementById('eventForm');
 const eventWriteStatus = document.getElementById('eventWriteStatus');
 const eventDialogStatus = document.getElementById('eventDialogStatus');
 const eventSubmit = document.getElementById('eventSubmit');
+const eventDraftFallback = document.getElementById('eventDraftFallback');
+const eventDraftLink = document.getElementById('eventDraftLink');
 let eventDraftId;
+function setCalendarConnection(canWrite, needsReconnect = false) {
+  calendarCanWrite = canWrite;
+  calendarNeedsReconnect = needsReconnect;
+  document.getElementById('googleCalendarReconnect').hidden = !needsReconnect;
+  if (needsReconnect) calendarStatus.textContent = 'Google Calendar þarf að tengja aftur.';
+}
 function updateEventDateConstraints() {
   const { date, endDate, startTime, endTime, repeatFrequency, repeatEnd, repeatUntil, repeatCount } = eventForm.elements;
   endDate.min = date.value;
@@ -622,18 +637,25 @@ function updateEventDateConstraints() {
   repeatUntil.required = !repeatUntil.disabled;
   repeatCount.required = !repeatCount.disabled;
 }
-eventForm.addEventListener('input', updateEventDateConstraints);
+eventForm.addEventListener('input', () => {
+  updateEventDateConstraints();
+  eventDraftFallback.hidden = true;
+});
 eventForm.addEventListener('change', updateEventDateConstraints);
 function setEventWriteStatus(text) {
   eventWriteStatus.textContent = text;
   eventWriteStatus.hidden = !text;
 }
 document.getElementById('openEventDialog').addEventListener('click', () => {
-  if (!calendarCanWrite) {
+  if (!calendarCanWrite && !calendarNeedsReconnect) {
     setEventWriteStatus('Skrifaðgangur að Google Calendar hefur ekki verið virkjaður.');
     return;
   }
   if (version === null) {
+    if (calendarNeedsReconnect) {
+      document.querySelector('#googleCalendarReconnect a').focus();
+      return;
+    }
     setEventWriteStatus('Virkjaðu samstillingu með breytingakóðanum til að bæta við viðburði.');
     syncUnlock.click();
     return;
@@ -643,7 +665,9 @@ document.getElementById('openEventDialog').addEventListener('click', () => {
   eventForm.elements.date.value = selectedDay;
   updateEventDateConstraints();
   eventDraftId = crypto.randomUUID().replaceAll('-', '');
-  eventDialogStatus.textContent = '';
+  eventDialogStatus.textContent = calendarNeedsReconnect ? 'Google Calendar þarf að tengja aftur.' : '';
+  eventSubmit.textContent = calendarNeedsReconnect ? 'Undirbúa drög' : 'Vista í Google Calendar';
+  eventDraftFallback.hidden = true;
   eventDialog.showModal();
 });
 document.getElementById('closeEventDialog').addEventListener('click', () => {
@@ -663,6 +687,7 @@ eventForm.addEventListener('submit', async event => {
     if (repeatEnd === 'count') draft.recurrence.count = Number(repeatCount);
   }
   eventDialogStatus.textContent = '';
+  eventDraftFallback.hidden = true;
   eventSubmit.disabled = true;
   try {
     const response = await fetch('/api/calendar/events', {
@@ -673,6 +698,15 @@ eventForm.addEventListener('submit', async event => {
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
       eventDialogStatus.textContent = result.error || 'Ekki tókst að vista viðburðinn.';
+      if (result.code === 'google_refresh_token_rejected') {
+        setCalendarConnection(false, true);
+        eventSubmit.textContent = 'Undirbúa drög';
+        const link = eventLink({ htmlLink:result.googleDraftLink });
+        if (link) {
+          eventDraftLink.href = link;
+          eventDraftFallback.hidden = false;
+        }
+      }
       return;
     }
     eventDialog.close();
@@ -875,9 +909,12 @@ async function refreshCalendar() {
       calendarStatus.textContent = 'Dagatalsaðgangur óheimill. Sýni vistaða dagskrá.';
       return;
     }
-    if (!response.ok) throw new Error();
     const data = await response.json();
-    calendarCanWrite = data.canCreateEvents === true;
+    if (!response.ok) {
+      if (data.code === 'google_refresh_token_rejected') return setCalendarConnection(false, true);
+      throw new Error();
+    }
+    setCalendarConnection(data.canCreateEvents === true);
     const localEvents = [...school, ...trips];
     const remoteEvents = data.connected ? data.events : calendar;
     allEvents = [...localEvents, ...remoteEvents.filter(event => !localEvents.some(local =>
@@ -1908,10 +1945,14 @@ async function refreshCalendarMonth(month) {
   monthCalendar.set(month, pending);
   try {
     const response = await fetch('/api/calendar?month=' + encodeURIComponent(month), { cache: 'no-store' });
-    if (!response.ok) return;
     const data = await response.json();
-    if (!data.connected || monthCalendar.get(month) !== pending) return;
-    calendarCanWrite = data.canCreateEvents === true;
+    if (monthCalendar.get(month) !== pending) return;
+    if (!response.ok) {
+      if (data.code === 'google_refresh_token_rejected') setCalendarConnection(false, true);
+      return;
+    }
+    if (!data.connected) return;
+    setCalendarConnection(data.canCreateEvents === true);
     monthCalendar.set(month, { updated: Date.now(), events: data.events });
     if (month === shownMonth) renderMonth();
     if (menuPageIsOpen() && menuMonths().includes(month)) renderMenuEvents();

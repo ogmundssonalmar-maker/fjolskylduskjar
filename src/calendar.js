@@ -173,12 +173,27 @@ function newCalendarEvent(input, trip) {
   };
 }
 
+function googleDraftLink(event, calendarId) {
+  const compact = value => value.date ? value.date.replaceAll('-', '')
+    : new Date(value.dateTime).toISOString().replace('.000Z', 'Z').replace(/[-:]/g, '');
+  const url = new URL('https://calendar.google.com/calendar/render');
+  url.search = new URLSearchParams({ action:'TEMPLATE', text:event.summary, dates:`${compact(event.start)}/${compact(event.end)}`,
+    ctz:'Atlantic/Reykjavik', src:calendarId, ...(event.recurrence ? { recur:event.recurrence[0] } : {}) });
+  return url.href;
+}
+
 export async function addCalendarEvent(env, input, { trip = false } = {}) {
   const id = writeCalendarId(env);
   if (!id) throw new CalendarError('calendar_write_disabled');
   const event = newCalendarEvent(input, trip);
   if (!event) throw new CalendarError('invalid_calendar_event');
-  const token = await calendarToken(env);
+  let token;
+  try {
+    token = await calendarToken(env);
+  } catch (error) {
+    if (!trip && error.code === 'google_refresh_token_rejected') error.googleDraftLink = googleDraftLink(event, id);
+    throw error;
+  }
   const url = eventUrl(id);
   const headers = { Authorization: 'Bearer ' + token };
   const response = await fetch(url, {

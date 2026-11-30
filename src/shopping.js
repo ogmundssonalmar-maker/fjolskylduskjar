@@ -70,7 +70,7 @@ export function buildShopping(meals, previous, now = new Date()) {
   const missing = [];
 
   for (const meal of meals) {
-    if (!meal.ingredients?.length && !/^(?:óskráð|afgang(?:ar|adagur)?|frjáls dagur)(?:\s*\/\s*afgangar)?$/iu.test(meal.name.trim())) {
+    if (!meal.ingredients?.length && !/^(?:óskráð|enginn kvöldmatur|afgang(?:ar|adagur)?|frjáls dagur)(?:\s*\/\s*afgangar)?$/iu.test(meal.name.trim())) {
       missing.push(meal.name);
     }
     for (const line of meal.ingredients || []) {

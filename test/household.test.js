@@ -102,6 +102,34 @@ test('public calendar diagnoses OAuth rejection without exposing Google response
   });
 });
 
+test('an expired Google grant can return a prefilled event draft to an authorized editor', async t => {
+  const base = 'https://example.com';
+  const env = { HOUSEHOLD_EDIT_CODE:'test-calendar-edit-code', GOOGLE_CALENDAR_IDS:'family-calendar',
+    GOOGLE_CALENDAR_WRITES_ENABLED:'true', GOOGLE_CLIENT_ID:'client', GOOGLE_CLIENT_SECRET:'secret', GOOGLE_REFRESH_TOKEN:'refresh' };
+  const post = (path, data, cookie = '') => worker.fetch(new Request(base + path, { method:'POST',
+    headers:{ Origin:base, 'Content-Type':'application/json', Cookie:cookie }, body:JSON.stringify(data) }), env);
+  const session = await post('/api/household/session', { code:env.HOUSEHOLD_EDIT_CODE });
+  const cookie = session.headers.get('set-cookie').split(';')[0];
+  const google = t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, 'https://oauth2.googleapis.com/token');
+    return Response.json({ error:'invalid_grant', error_description:'Provider details' }, { status:400 });
+  });
+  const event = { id:'12345678123412341234123456789abc', title:'Æfing', date:'2026-12-01', owner:'children',
+    startTime:'17:00', recurrence:{ frequency:'weekly', count:4 } };
+  assert.equal((await post('/api/calendar/events', event)).status, 403);
+  const response = await post('/api/calendar/events', event, cookie);
+  assert.equal(response.status, 502);
+  const result = await response.json();
+  assert.equal(result.code, 'google_refresh_token_rejected');
+  const url = new URL(result.googleDraftLink);
+  assert.equal(url.origin + url.pathname, 'https://calendar.google.com/calendar/render');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    action:'TEMPLATE', text:'Æfing', dates:'20261201T170000Z/20261201T180000Z', ctz:'Atlantic/Reykjavik',
+    src:'family-calendar', recur:'RRULE:FREQ=WEEKLY;COUNT=4',
+  });
+  assert.equal(google.mock.callCount(), 1);
+});
+
 test('calendar can fetch the full selected month including days before today', async t => {
   const env = {
     GOOGLE_CALENDAR_IDS: 'first',
