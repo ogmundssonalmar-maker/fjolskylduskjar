@@ -71,6 +71,10 @@ API slóðin er `/api/household/menu?week=YYYY-MM-DD`. `GET` skilar drögum, sam
 
 ### Flytja inn JSON úr ChatGPT
 
+Hlekkurinn **Opna tillögu á fjölskylduskjánum** í ChatGPT opnar réttu vikuna og sýnir dagana í tillögunni. **Vista sem drög** notar sama innflutning og JSON-viðmótið. Samþykki fer fram undir **Samþykkja matseðil**. Hlekkurinn inniheldur vikuna og máltíðirnar í URL-broti, sem vafrinn les. Samstilling þarf að vera virk fyrir vistun. Innkaupalistinn á skjánum er reiknaður úr hráefnunum við samþykki.
+
+Hlekkur frá ChatGPT notar JSON-sniðið hér að neðan. Slóðin byrjar á `https://fjolskylduskjar.ogmundssonalmar.workers.dev/?vika=YYYY-MM-DD#tillaga=` og endar á ófylltu base64url af gzip-þjöppuðu UTF-8 JSON. Einnig má setja `json.` strax á eftir `#tillaga=` og bæta við `encodeURIComponent(JSON.stringify(data))`. Í hlekk fara einungis dagsetningar og máltíðir með uppskriftaupplýsingum.
+
 Veljið rétta viku undir **Matseðill → Flytja inn JSON**, límið gögnin inn og veljið **Vista sem drög**. Ein til sjö máltíðir eru leyfðar. Hver máltíð þarf `date` í valinni viku og `name`. Aðrir reitir eru valfrjálsir. Vistunin uppfærir dagana sem koma fram í JSON. Skráðir dagar utan innflutnings varðveitast. Yfirfarið drögin og samþykkið þegar þau eru tilbúin.
 
 ```json
@@ -97,9 +101,9 @@ Veljið rétta viku undir **Matseðill → Flytja inn JSON**, límið gögnin in
 
 Cron-keyrslan fyllir tóma viku með drögum sem þarf að samþykkja í viðmótinu. D1 geymir staðfest Krónusafn fyrir fjóra með heiti, hráefnum, eldunarskrefum og slóð á hverja frumuppskrift. Röð uppskrifta í valinu færist til milli vikna. Workerinn getur sótt uppskrift beint frá Krónunni ef hana vantar í vistaða safnið.
 
-Keyrslan á aðalútgáfunni er stillt á sunnudaga kl. 17:00 að íslenskum tíma. Með `OPENAI_MENU_MODEL` og `OPENAI_API_KEY` velur Responses API sjö auðkenni úr safninu og raðar þeim á daga. Það er að hámarki ein OpenAI-beiðni á viku með 500 úttakstóka hámarki. `OPENAI_API_KEY` er Cloudflare Secret í **Runtime variables and secrets → Production** og líkanið er stillt í `wrangler.toml`.
+Vikulega ChatGPT-verkefnið sér um tillögur í venjulegri notkun. Gamla Cron-keyrslan er stillt óvirk í aðalútgáfu. Með `OPENAI_MENU_MODEL` og `OPENAI_API_KEY` getur hún valið sjö auðkenni úr safninu og raðað þeim á daga. Það er að hámarki ein OpenAI-beiðni á viku með 500 úttakstóka hámarki. `OPENAI_API_KEY` er Cloudflare Secret í **Runtime variables and secrets → Production** og líkanið er stillt í `wrangler.toml`.
 
-Ef OpenAI-lykill vantar eða valið mistekst notar Workerinn röð safnsins. Ef færri en sjö fullar uppskriftir fást notar keyrslan staðbundinn varamatseðil með fimm merktum, aðlöguðum Krónuuppskriftum, afgangadegi og frjálsum degi. Til að gera keyrsluna óvirka skal stilla `WEEKLY_MENU_AUTOMATION_ENABLED` á `false`, setja `crons = []` undir `[triggers]` og gefa Workerinn aftur út.
+Ef OpenAI-lykill vantar eða valið mistekst notar Workerinn röð safnsins. Ef færri en sjö fullar uppskriftir fást notar keyrslan staðbundinn varamatseðil með fimm merktum, aðlöguðum Krónuuppskriftum, afgangadegi og frjálsum degi. Hægt er að virkja Cron aftur með `WEEKLY_MENU_AUTOMATION_ENABLED = "true"` og `crons = ["0 17 * * sun"]` í `wrangler.toml` og gefa Workerinn aftur út.
 
 ### Microsoft To Do
 

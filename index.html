@@ -77,6 +77,8 @@ a.month-event:hover,.agenda-title a:hover{text-decoration:underline}
 .menu-dialog input,.menu-dialog textarea,.menu-dialog select{font:inherit;display:block;width:100%;padding:9px;border:1px solid var(--border);border-radius:7px;margin-top:4px;color:var(--ink);background:white}
 .menu-dialog textarea{resize:vertical}
 .menu-card-actions,.shopping-item-actions{display:flex;flex-wrap:wrap;gap:5px}
+.shared-menu-preview{margin-bottom:16px}
+.shared-menu-preview ul{margin:8px 0 14px;padding-left:20px;overflow-wrap:anywhere}
 .meal-tools button[aria-expanded="true"]{background:var(--mint);border-color:#9db4a5}
 .meal-tool{margin-top:8px;padding:2px 12px 10px;background:var(--mint);border-radius:9px}
 .meal-tool .help,#mealDialogStatus,.meal-dialog-day{margin:6px 0}
@@ -174,6 +176,17 @@ a.month-event:hover,.agenda-title a:hover{text-decoration:underline}
     </div>
   </div>
   <a id="menuDraftLink" class="menu-draft-link" hidden></a>
+  <section class="card shared-menu-preview" id="sharedMenuPreview" aria-labelledby="sharedMenuHeading" hidden>
+    <h2 id="sharedMenuHeading">Tillaga úr ChatGPT</h2>
+    <p class="help" id="sharedMenuDescription"></p>
+    <ul id="sharedMenuMeals"></ul>
+    <p class="help" id="sharedMenuStatus" role="status" hidden></p>
+    <div class="menu-card-actions">
+      <button class="solid" type="button" id="saveSharedMenu" disabled>Vista sem drög</button>
+      <button class="outline" type="button" id="unlockSharedMenu" hidden>Virkja samstillingu</button>
+      <button class="outline" type="button" id="dismissSharedMenu">Loka tillögu</button>
+    </div>
+  </section>
   <div class="two">
     <article class="card">
       <p class="help" id="menuStage" role="status"></p>
@@ -1287,7 +1300,136 @@ const menuSyncUnlock = document.getElementById('menuSyncUnlock');
 const homeDraftLink = document.getElementById('homeDraftLink');
 const menuDraftLink = document.getElementById('menuDraftLink');
 const menuMeals = document.getElementById('menuAll');
+const sharedMenuPreview = document.getElementById('sharedMenuPreview');
+const sharedMenuDescription = document.getElementById('sharedMenuDescription');
+const sharedMenuMeals = document.getElementById('sharedMenuMeals');
+const sharedMenuStatus = document.getElementById('sharedMenuStatus');
+const saveSharedMenu = document.getElementById('saveSharedMenu');
+const unlockSharedMenu = document.getElementById('unlockSharedMenu');
+const dismissSharedMenu = document.getElementById('dismissSharedMenu');
+const sharedMenuPrefix = '#tillaga=';
+let sharedMenu = null;
+let sharedMenuError = '';
 menuSyncUnlock.addEventListener('click', () => syncUnlock.click());
+
+function validMenuWeek(week) {
+  if (typeof week !== 'string' || !/^20\d{2}-\d{2}-\d{2}$/.test(week)) return false;
+  const date = dateOf(week);
+  return Number.isFinite(date.valueOf()) && iso(date) === week && date.getUTCDay() === 1;
+}
+
+async function sharedMenuJson(encoded) {
+  if (encoded.startsWith('json.')) {
+    if (encoded.length > 150005) throw new Error();
+    const json = decodeURIComponent(encoded.slice(5));
+    if (new TextEncoder().encode(json).length > 50000) throw new Error();
+    return json;
+  }
+  if (encoded.length > 24000 || !/^[A-Za-z0-9_-]+$/.test(encoded)) throw new Error();
+  const bytes = Uint8Array.from(atob(encoded.replaceAll('-', '+').replaceAll('_', '/')), character => character.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const reader = stream.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal:true });
+  let size = 0;
+  let json = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > 50000) throw new Error();
+      json += decoder.decode(value, { stream:true });
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return json + decoder.decode();
+}
+
+async function readSharedMenu(encoded) {
+  const data = JSON.parse(await sharedMenuJson(encoded));
+  if (!validMenuWeek(data?.week) || !Array.isArray(data.meals) || data.meals.length < 1 || data.meals.length > 7) throw new Error();
+  const days = shortDays.map((_, index) => offsetDay(data.week, index));
+  if (new Set(data.meals.map(meal => meal?.date)).size !== data.meals.length ||
+      data.meals.some(meal => !days.includes(meal?.date) || typeof meal.name !== 'string' || !meal.name.trim() || meal.name.length > 180)) {
+    throw new Error();
+  }
+  return data;
+}
+
+function setSharedMenuStatus(message) {
+  sharedMenuStatus.textContent = message;
+  sharedMenuStatus.hidden = !message;
+}
+
+function renderSharedMenuPreview() {
+  const selected = sharedMenu?.week === menuWeek;
+  sharedMenuPreview.hidden = !selected && !sharedMenuError;
+  saveSharedMenu.hidden = !selected;
+  saveSharedMenu.disabled = menuSaving || menuVersion === null || version === null;
+  unlockSharedMenu.hidden = !selected || version !== null;
+  dismissSharedMenu.disabled = menuSaving;
+}
+
+async function openSharedMenuLink(encoded) {
+  sharedMenu = null;
+  sharedMenuError = '';
+  sharedMenuMeals.replaceChildren();
+  setSharedMenuStatus('');
+  renderSharedMenuPreview();
+  const hash = sharedMenuPrefix + encoded;
+  try {
+    const proposal = await readSharedMenu(encoded);
+    if (location.hash !== hash) return;
+    sharedMenu = proposal;
+    const url = new URL(location.href);
+    url.searchParams.set('vika', proposal.week);
+    url.searchParams.delete('rettur');
+    history.replaceState(null, '', url);
+    sharedMenuDescription.textContent = menuWeekLabel(sharedMenu.week) + ' · Vistaðu tillöguna sem drög og samþykktu matseðilinn þegar hann er tilbúinn.';
+    const ordered = [...sharedMenu.meals].sort((a,b) => a.date.localeCompare(b.date));
+    sharedMenuMeals.replaceChildren(...ordered.map(meal => {
+      const item = document.createElement('li');
+      item.textContent = formatDate(meal.date, { weekday:'long', day:'numeric', month:'short' }) + ' · ' + meal.name;
+      return item;
+    }));
+    selectMenuWeek(sharedMenu.week);
+  } catch {
+    if (location.hash !== hash) return;
+    sharedMenu = null;
+    sharedMenuError = 'Ekki tókst að lesa tillöguna. Biddu ChatGPT um nýjan hlekk.';
+    sharedMenuDescription.textContent = sharedMenuError;
+  }
+  go('food');
+  renderSharedMenuPreview();
+}
+
+function closeSharedMenu() {
+  sharedMenu = null;
+  sharedMenuError = '';
+  setSharedMenuStatus('');
+  const url = new URL(location.href);
+  if (url.hash.startsWith(sharedMenuPrefix)) {
+    url.hash = '';
+    history.replaceState(null, '', url);
+  }
+  renderSharedMenuPreview();
+}
+
+unlockSharedMenu.addEventListener('click', () => syncUnlock.click());
+dismissSharedMenu.addEventListener('click', closeSharedMenu);
+saveSharedMenu.addEventListener('click', async () => {
+  if (sharedMenu?.week !== menuWeek || menuSaving || menuVersion === null || version === null) return;
+  const proposal = sharedMenu;
+  setSharedMenuStatus('Vista drög …');
+  const saved = await saveMenuChange(null, { importData:proposal, reportError:message => {
+    if (sharedMenu === proposal) setSharedMenuStatus(message);
+  } });
+  if (saved) {
+    if (sharedMenu === proposal) closeSharedMenu();
+    setShoppingMessage('Tillagan úr ChatGPT er vistuð sem drög. Þú getur nú samþykkt matseðilinn.');
+  }
+});
 
 function recipePath(day) {
   return `?vika=${menuWeek}&rettur=${day}`;
@@ -1404,6 +1546,7 @@ function renderMeals() {
         : 'Drög · bíða samþykkis';
   }
   renderDraftLinks();
+  renderSharedMenuPreview();
   copyMenuWeek.disabled = copyingMenu || editingDisabled;
   copyMenuWeek.hidden = meals.every(meal => meal.name !== emptyMealName);
   menuMeals.innerHTML = meals.map((meal, index) => {
@@ -1959,17 +2102,20 @@ tripList.addEventListener('click', async event => {
 renderShared();renderMonth();renderSchool();renderTrips();
 const pageUrl = new URL(location.href);
 const requestedMenuWeek = pageUrl.searchParams.get('vika');
-if (/^20\d{2}-\d{2}-\d{2}$/.test(requestedMenuWeek || '')) {
-  const date = dateOf(requestedMenuWeek);
-  if (Number.isFinite(date.valueOf()) && iso(date) === requestedMenuWeek && date.getUTCDay() === 1) {
-    selectMenuWeek(requestedMenuWeek);
-    const requestedRecipeDay = pageUrl.searchParams.get('rettur');
-    if (Array.from({length:7}, (_, index) => offsetDay(requestedMenuWeek, index)).includes(requestedRecipeDay)) {
-      linkedRecipeDay = requestedRecipeDay;
-    }
-    go('food');
+if (validMenuWeek(requestedMenuWeek)) {
+  selectMenuWeek(requestedMenuWeek);
+  const requestedRecipeDay = pageUrl.searchParams.get('rettur');
+  if (!pageUrl.hash.startsWith(sharedMenuPrefix) &&
+      Array.from({length:7}, (_, index) => offsetDay(requestedMenuWeek, index)).includes(requestedRecipeDay)) {
+    linkedRecipeDay = requestedRecipeDay;
   }
+  go('food');
 }
+if (pageUrl.hash.startsWith(sharedMenuPrefix)) openSharedMenuLink(pageUrl.hash.slice(sharedMenuPrefix.length));
+window.addEventListener('hashchange', () => {
+  if (location.hash.startsWith(sharedMenuPrefix)) openSharedMenuLink(location.hash.slice(sharedMenuPrefix.length));
+  else if (sharedMenu || sharedMenuError) closeSharedMenu();
+});
 const todoReturn = pageUrl.searchParams.get('todo');
 if (todoReturn) {
   const currentUrl = new URL(location.href);
