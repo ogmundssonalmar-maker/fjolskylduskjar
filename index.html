@@ -138,7 +138,7 @@ a.month-event:hover,.agenda-title a:hover{text-decoration:underline}
  <article class="card"><div class="section-head"><div><h2>Fram undan</h2><p class="sub">Helstu dagsetningar og það sem þarf að undirbúa.</p></div><button class="textbutton" onclick="go('month')">Allt dagatal ↗</button></div><div id="importantEvents"></div></article>
  </div><div class="stack">
  <article class="card"><div class="section-head"><div><h2>Þarf að muna</h2><p class="sub">Sameiginleg verkefni og undirbúningur.</p></div><button class="textbutton" onclick="go('todos')">Öll verkefni ↗</button></div><div id="tasksMini"></div></article>
- <article class="card"><div class="section-head"><h2>Hvað er í matinn?</h2><button class="textbutton" onclick="go('food')">Vikumatseðill ↗</button></div><a id="homeDraftLink" class="menu-draft-link" hidden></a><div id="dinnerToday"></div><div id="nextDinners"></div><div class="links"><a href="https://kronan.is/uppskriftir" target="_blank" rel="noopener noreferrer">Uppskriftir Krónunnar ↗</a></div></article>
+ <article class="card"><div class="section-head"><h2>Hvað er í matinn?</h2><button class="textbutton" onclick="openCurrentMenu()">Vikumatseðill ↗</button></div><a id="homeDraftLink" class="menu-draft-link" hidden></a><div id="dinnerToday"></div><div id="nextDinners"></div><div class="links"><a href="https://kronan.is/uppskriftir" target="_blank" rel="noopener noreferrer">Uppskriftir Krónunnar ↗</a></div></article>
  </div></div>
 </section>
 <section class="page" data-page="month">
@@ -474,7 +474,10 @@ function mealForDay(day) {
 let shopping=null;
 let tasks=load('family-tasks-v2',[]);
 function go(page){document.querySelectorAll('[data-page]').forEach(el=>el.classList.toggle('active',el.dataset.page===page));window.scrollTo(0,0);if(page==='month'){renderMonth();refreshMonth()}if(page==='journeys')refreshTripPlans();if(page==='food'){refreshMenuCalendar();if(version!==null){refreshWeekMenu();refreshTodo()}}}
-document.querySelectorAll('#tabs button').forEach(el=>el.addEventListener('click',()=>go(el.dataset.page)));
+document.querySelectorAll('#tabs button').forEach(button => button.addEventListener('click', () => {
+  if (button.dataset.page === 'food') openCurrentMenu();
+  else go(button.dataset.page);
+}));
 function overlaps(e,d){return e.start<=d&&e.end>=d}
 function prettyTime(e){return e.time||''}
 const ownerLabels = { almar:'Almar', oddny:'Oddný', family:'Fjölskyldan', children:'Börnin' };
@@ -731,6 +734,17 @@ const copyMenuMessage = document.getElementById('copyMenuMessage');
 let copyingMenu = false;
 const monthNames = ['janúar','febrúar','mars','apríl','maí','júní','júlí','ágúst','september','október','nóvember','desember'];
 const menuUrl = week => '/api/household/menu?week=' + encodeURIComponent(week);
+
+function openCurrentMenu() {
+  const date = localDate();
+  if (today !== date) {
+    today = date;
+    renderToday();
+  }
+  selectMenuWeek(mondayFor(today));
+  followsCurrentWeek = true;
+  go('food');
+}
 
 function menuWeekLabel(week) {
   const [firstYear, firstMonth, firstDay] = week.split('-').map(Number);
@@ -1354,7 +1368,9 @@ recipeDialog.addEventListener('close', () => {
 });
 
 function renderDraftLinks() {
-  const links = [[homeDraftLink, draftWeeks.at(-1)], [menuDraftLink, draftWeeks.find(week => week !== menuWeek)]];
+  const current = mondayFor(today);
+  const homeWeek = draftWeeks.includes(current) ? current : draftWeeks.at(-1);
+  const links = [[homeDraftLink, homeWeek], [menuDraftLink, draftWeeks.find(week => week !== menuWeek)]];
   for (const [link, week] of links) {
     link.hidden = !week;
     if (week) {
